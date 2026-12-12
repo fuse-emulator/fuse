@@ -51,7 +51,8 @@ from the same build. To use `fuse-host-debugger.h`, include the matching
 code, include the headers for the operations you use. Use `fuse-legacy.h`
 for the standalone application adapter. Do not include `fuse-engine.h` in
 host code.
-`fuse-host.c` stores the host ROM provider and forwards ROM requests.
+`fuse-host.c` stores the session's ROM provider and diagnostic callback and
+forwards ROM requests and diagnostic notifications.
 `fuse-config.c` owns the opaque configuration, engine defaults and application.
 `fuse-operations.c` coordinates File Open and Quit and implements the remaining
 machine, input and related operations. Tape deck/save/recording entries live in
@@ -113,8 +114,9 @@ Recoverable startup results are not a universal non-terminating lifecycle promis
 Allocate `fuse_host_config` with `fuse_host_config_alloc()` and use its machine,
 sound, autoload preference, joystick-slot output and mouse-swap setters. The configuration owns copied
 strings and may be freed after preparation returns, including failure. Other
-settings use internal generated defaults; generated settings layouts are not host
-configuration inputs. An unknown nonempty machine ID fails during preparation
+settings use internal generated defaults; the opaque configuration does not
+require the generated settings layout. See Bulk startup settings for the
+separate same-build interface. An unknown nonempty machine ID fails during preparation
 and consumes the attempt. Joystick interface selection uses the engine's
 `joystick_type_t` from `fuse-joystick.h`, also imported by emulation. There is no
 parallel host output enum or translation table; existing numeric settings/name
@@ -176,6 +178,40 @@ Clear those fields before preparing and attach approved media explicitly
 through the host API. Standalone Fuse retains its existing startup behavior.
 The codec-enabled null host exercises rejection and same-process retry with
 `--startup-settings FILE`.
+
+To receive the same diagnostics as `fuse_host_config_set_diagnostics()` with
+`fuse_host_prepare()`, supply the callback alongside the ROM provider. Neither
+service is a setting. For example, with a fully initialized record, an existing
+ROM acquisition function and a host callback:
+
+```c
+#include "fuse-host-settings.h"
+
+/* acquire_rom and copy_diagnostic are host functions declared elsewhere. */
+fuse_init_result
+start_session( const settings_info *settings, void *rom_store, void *inbox )
+{
+  fuse_host_resources resources = { rom_store, acquire_rom };
+  return fuse_host_prepare_settings_with_diagnostics(
+    settings, &resources, copy_diagnostic, inbox );
+}
+```
+
+Initialize both contexts before calling. Fuse copies the provider descriptor
+and callback registration, not the contexts. After validation, it installs both
+before core initialization, including machine selection and ROM acquisition.
+Keep them alive through `fuse_shutdown()` after `FUSE_INIT_READY`, or through
+failed cleanup before `FUSE_INIT_FAILED` returns. An accepted failure closes the
+lifecycle; invalid arguments leave a fresh attempt available. Rejected calls do
+not change a live registration. The owner-thread callback must copy any message
+it retains and return without blocking, pumping events or calling Fuse. Check
+operation results and handle resumable decisions separately.
+
+`fuse_host_prepare_settings()` remains equivalent to passing `NULL, NULL` for
+the callback and context. The null host's `--startup-diagnostics FILE` example
+retains a copied Open error across shutdown. It leaves an RZX recording active
+with a missing destination directory and verifies that the callback also
+receives the write error when `fuse_shutdown()` finalizes the recording.
 
 ## Runtime settings
 

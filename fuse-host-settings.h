@@ -31,6 +31,18 @@
 fuse_init_result fuse_host_prepare_settings(
   const settings_info *settings, const fuse_host_resources *resources );
 
+/* As above, with the same diagnostic contract as
+   fuse_host_config_set_diagnostics(). NULL notify selects the original
+   behaviour. Validation precedes registration and does not consume the attempt.
+   Once accepted, the callback is active before core initialization through
+   cleanup. Keep notify and its borrowed context valid until fuse_shutdown()
+   returns, or until this call returns FUSE_INIT_FAILED (no retry).
+   On the owner thread, copy borrowed messages before returning; do not block,
+   pump events or reenter Fuse. Notifications do not replace results or decisions. */
+fuse_init_result fuse_host_prepare_settings_with_diagnostics(
+  const settings_info *settings, const fuse_host_resources *resources,
+  fuse_host_diagnostic_fn notify, void *context );
+
 /* Matching generated settings.h required. Free the owned copy with the
    function below. Runtime emulator options may change; startup fields and
    adapter-owned presentation and persistence fields must remain unchanged. */

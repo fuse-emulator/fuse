@@ -15,7 +15,7 @@ See the [SDL example](embedding-reference.md#sdl-owned-event-loop-probe) for bui
 ## Start the engine and manage settings
 
 1. Start the frontend and output services that Fuse will use. Keep these services and the ROM provider context available until `fuse_shutdown()` returns.
-2. Use `fuse_host_prepare()` with a `fuse_host_config`, or use `fuse_host_prepare_settings()` with an initialized `settings_info`. For the second function, include `fuse-host-settings.h` and use the `settings.h` from the same build. Fuse copies the startup settings and copies ROM bytes before it releases the provider's result.
+2. Use `fuse_host_prepare()` with a `fuse_host_config`, or use `fuse_host_prepare_settings()` with an initialized `settings_info`. For bulk settings, include `fuse-host-settings.h` and use the `settings.h` from the same build. To receive diagnostics, call `fuse_host_prepare_settings_with_diagnostics(settings, resources, notify, context)` instead of the two-argument function. This needs no config object. Keep the callback and context valid through shutdown or failed preparation cleanup; see [Bulk startup settings](embedding-reference.md#bulk-startup-settings). Fuse copies the startup settings and copies ROM bytes before it releases the provider's result.
 3. Keep settings storage in the host. Fuse does not load or save settings during host preparation. To use the Fuse settings-file format, link the optional `settings-file.o`. To use a different store or no store, omit it. Do not link `settings-legacy.o` unless you need the standalone application adapter.
 4. Keep startup media paths, communication endpoints, and debugger commands out of the startup settings record. Attach media and configure endpoints with host operations after preparation.
 

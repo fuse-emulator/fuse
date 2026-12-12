@@ -1049,7 +1049,9 @@ main( int argc, char **argv )
   int open_over_floppy = argc >= 3 && !strcmp( argv[2], "--open-over-floppy" );
   int plus3 = disk_save || disk_lifecycle || open_over_floppy;
 #ifdef NULL_HOST_SETTINGS_CODEC
-  int startup_settings = argc == 4 && !strcmp( argv[2], "--startup-settings" );
+  int startup_diagnostics = argc == 4 && !strcmp( argv[2], "--startup-diagnostics" );
+  int startup_settings = startup_diagnostics ||
+                         ( argc == 4 && !strcmp( argv[2], "--startup-settings" ) );
 #else
   int startup_settings = 0;
 #endif
@@ -1108,7 +1110,10 @@ main( int argc, char **argv )
       goto cleanup;
     }
     settings_set_string( &loaded.divmmc_file, NULL );
-    init = fuse_host_prepare_settings( &loaded, &resources );
+    init = startup_diagnostics ?
+      fuse_host_prepare_settings_with_diagnostics( &loaded, &resources,
+                                                   capture_diagnostic, &capture ) :
+      fuse_host_prepare_settings( &loaded, &resources );
     settings_free( &loaded );
     if( init != FUSE_INIT_READY ) goto cleanup;
     prepared = 1;
@@ -1121,6 +1126,27 @@ main( int argc, char **argv )
     fuse_host_free_settings( observed );
     if( !matches || fuse_run_frame() != FUSE_RUN_COMPLETED ) goto cleanup;
     ++frame_turns;
+    if( startup_diagnostics ) {
+      fuse_open_request request;
+      diagnostic_capture runtime;
+      capture.errors = 0;
+      if( fuse_host_open_file( "missing-diagnostic-input.tap", &request ) !=
+          FUSE_HOST_OPERATION_MEDIA_ERROR || request.id || !capture.errors )
+        goto cleanup;
+      runtime = capture;
+      /* RZX defers writing until recording stops. Leave it active so that
+         shutdown itself reports the missing destination directory. */
+      if( operation( "start teardown recording", fuse_host_start_rzx_recording(
+                       "missing-directory/teardown.rzx", 0 ) ) ) goto cleanup;
+      capture.errors = 0;
+      fuse_shutdown();
+      prepared = 0;
+      if( !strstr( runtime.message, "missing-diagnostic-input.tap" ) ||
+          !capture.errors || !strstr( capture.message, "teardown.rzx" ) )
+        goto cleanup;
+      printf( "host: retained bulk diagnostic: %s\n", runtime.message );
+      printf( "host: shutdown diagnostic: %s\n", capture.message );
+    }
     puts( "host: prepared directly with configured machine and ROMs" );
     status = EXIT_SUCCESS;
     goto cleanup;

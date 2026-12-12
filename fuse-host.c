@@ -23,22 +23,35 @@
 
 #include "fuse-engine.h"
 
-static struct {
+static struct host_preparation_state {
   int active;
   fuse_host_resources resources;
+  fuse_host_diagnostic_fn notify;
+  void *diagnostic_context;
 } host_preparation;
 
 void
-fuse_host_begin_resources( const fuse_host_resources *resources )
+fuse_host_begin_resources( const fuse_host_resources *resources,
+                           fuse_host_diagnostic_fn notify, void *context )
 {
   host_preparation.active = 1;
   host_preparation.resources = *resources;
+  host_preparation.notify = notify;
+  host_preparation.diagnostic_context = notify ? context : NULL;
 }
 
 void
 fuse_host_end_resources( void )
 {
-  memset( &host_preparation, 0, sizeof( host_preparation ) );
+  host_preparation = (struct host_preparation_state){ 0 };
+}
+
+void
+fuse_engine_notify_diagnostic( fuse_diagnostic_level level,
+                               const char *message )
+{
+  if( host_preparation.notify )
+    host_preparation.notify( host_preparation.diagnostic_context, level, message );
 }
 
 int

@@ -8,16 +8,18 @@
 #include "fuse.h"
 #include "fuse-internal.h"
 #include "fuse-engine.h"
+#include "fuse-host-settings.h"
 #include "fuse-legacy.h"
 #include "machine.h"
 #include "settings.h"
 #include "snapshot.h"
 #include "memory_pages.h"
 #include "event.h"
+#include "infrastructure/startup_manager.h"
 #include "ui/ui.h"
 
 extern int null_ui_error_specific_calls;
-static int startup_notices, open_errors, run_notices, notifications;
+static int startup_notices, open_errors, run_notices, teardown_notices, notifications;
 
 static void
 receive_diagnostic( void *context, fuse_diagnostic_level level,
@@ -34,6 +36,9 @@ receive_diagnostic( void *context, fuse_diagnostic_level level,
   } else if( !strcmp( message, "host run probe" ) ) {
     assert( level == FUSE_DIAGNOSTIC_INFO );
     run_notices++;
+  } else if( !strcmp( message, "host teardown probe" ) ) {
+    assert( level == FUSE_DIAGNOSTIC_INFO );
+    teardown_notices++;
   }
 }
 
@@ -42,6 +47,12 @@ run_diagnostic( libspectrum_dword when GCC_UNUSED, int type GCC_UNUSED,
                 void *data GCC_UNUSED )
 {
   ui_error_console( UI_ERROR_INFO, "host run probe" );
+}
+
+static void
+teardown_diagnostic( void )
+{
+  ui_error( UI_ERROR_INFO, "host teardown probe" );
 }
 
 static struct {
@@ -69,9 +80,14 @@ acquire_rom( void *context, const char *name, fuse_host_rom *rom )
   assert( !strcmp( name, "48.rom" ) );
   assert( provider.acquired == provider.released );
   provider.acquired++;
-  if( !strcmp( provider.mode, "success" ) || !strcmp( provider.mode,
-                                                      "missing" ) )
+  if( !strcmp( provider.mode, "success" ) || !strcmp( provider.mode, "missing" ) ) {
     ui_error( UI_ERROR_WARNING, "host startup probe" );
+    /* Machine selection follows startup. Only this extra cleanup registration
+       is pending; exercise the real unwind even if ROM acquisition fails. */
+    startup_manager_register_no_dependencies( STARTUP_MANAGER_MODULE_MACHINE,
+                                              NULL, NULL, teardown_diagnostic );
+    assert( !startup_manager_run() );
+  }
   assert( fuse_host_prepare( NULL, NULL ) == FUSE_INIT_BUSY );
   fuse_shutdown(); /* Must not tear down STARTING. */
   rom->context = &provider;
@@ -103,9 +119,10 @@ host_prepare_test( int argc, char **argv )
     JOYSTICK_TYPE_SINCLAIR_1, JOYSTICK_TYPE_SINCLAIR_2, JOYSTICK_TYPE_TIMEX_1,
     JOYSTICK_TYPE_TIMEX_2, JOYSTICK_TYPE_FULLER
   };
-  int success, interface_index = -1, slot;
+  int bulk, success, interface_index = -1, slot;
   assert( argc == 3 );
-  provider.mode = argv[1];
+  bulk = !strncmp( argv[1], "bulk-", 5 );
+  provider.mode = bulk ? argv[1] + 5 : argv[1];
   provider.path = argv[2];
   if( !strcmp( provider.mode, "legacy-state" ) ) {
     char program[] = "host-reference", sound[] = "--no-sound";
@@ -150,7 +167,27 @@ host_prepare_test( int argc, char **argv )
     fuse_host_resources invalid = { &provider, NULL };
     assert( fuse_host_prepare( config, &invalid ) == FUSE_INIT_INVALID_ARGUMENT );
   }
-  result = fuse_host_prepare( config, &resources );
+  if( bulk ) {
+    settings_info settings = { 0 };
+    settings_defaults( &settings );
+    settings_set_string( &settings.start_machine, "48" );
+    settings.sound = 0;
+    assert( fuse_host_prepare_settings_with_diagnostics(
+      NULL, &resources, receive_diagnostic, &startup_notices ) ==
+      FUSE_INIT_INVALID_ARGUMENT );
+    assert( fuse_host_prepare_settings_with_diagnostics(
+      &settings, NULL, receive_diagnostic, &startup_notices ) ==
+      FUSE_INIT_INVALID_ARGUMENT );
+    fuse_engine_notify_diagnostic( FUSE_DIAGNOSTIC_INFO, "before acceptance" );
+    assert( !notifications && !provider.acquired );
+    result = fuse_host_prepare_settings_with_diagnostics(
+      &settings, &resources, receive_diagnostic, &startup_notices );
+    settings_free( &settings );
+    assert( fuse_host_prepare_settings( NULL, NULL ) ==
+            ( success ? FUSE_INIT_BUSY : FUSE_INIT_CLOSED ) );
+  } else {
+    result = fuse_host_prepare( config, &resources );
+  }
   fuse_host_config_free( config );
   fuse_host_config_free( NULL );
   assert( provider.acquired == 1 && provider.released == 1 );
@@ -194,12 +231,15 @@ host_prepare_test( int argc, char **argv )
     assert( result == FUSE_INIT_FAILED );
     if( !strcmp( provider.mode, "missing" ) ) assert( startup_notices == 1 );
   }
+  assert( teardown_notices == ( success ? 0 : startup_notices ) );
   fuse_shutdown();
   fuse_shutdown();
+  assert( teardown_notices == startup_notices );
   assert( !fuse_host_resources_active() );
   assert( !null_ui_error_specific_calls );
   {
     int before = notifications;
+    fuse_engine_notify_diagnostic( FUSE_DIAGNOSTIC_INFO, "after cleanup" );
     ui_error( UI_ERROR_INFO, "after host teardown" );
     assert( null_ui_error_specific_calls == 1 && notifications == before );
   }

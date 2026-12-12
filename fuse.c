@@ -47,6 +47,7 @@
 #include "fuse.h"
 #include "fuse-internal.h"
 #include "fuse-engine.h"
+#include "fuse-host-settings.h"
 #include "fuse-legacy.h"
 #include "infrastructure/startup_manager.h"
 #include "infrastructure/startup_files.h"
@@ -251,7 +252,8 @@ settings_request_startup_actions( const settings_info *s )
 
 static fuse_init_result
 prepare_host( const fuse_host_config *config, const settings_info *settings,
-              const fuse_host_resources *resources )
+              const fuse_host_resources *resources,
+              fuse_host_diagnostic_fn notify, void *context )
 {
   if( legacy_ownership.phase == LEGACY_CLOSED ) return FUSE_INIT_CLOSED;
   if( legacy_ownership.phase != LEGACY_FRESH ) return FUSE_INIT_BUSY;
@@ -264,8 +266,8 @@ prepare_host( const fuse_host_config *config, const settings_info *settings,
   legacy_ownership.phase = LEGACY_STARTING;
   legacy_ownership.previous_error_function = libspectrum_error_function;
   legacy_ownership.callback_owned = 1;
-  fuse_host_begin_resources( resources );
-  fuse_engine_set_host_diagnostics( config );
+  if( config ) fuse_engine_get_config_diagnostics( config, &notify, &context );
+  fuse_host_begin_resources( resources, notify, context );
 
   if( fuse_init( 0, NULL, config, settings, NULL ) || legacy_ownership.resource_failed ) {
     fuse_end();
@@ -279,14 +281,23 @@ fuse_init_result
 fuse_host_prepare( const fuse_host_config *config,
                    const fuse_host_resources *resources )
 {
-  return prepare_host( config, NULL, resources );
+  return prepare_host( config, NULL, resources, NULL, NULL );
 }
 
 fuse_init_result
 fuse_host_prepare_settings( const settings_info *settings,
                             const fuse_host_resources *resources )
 {
-  return prepare_host( NULL, settings, resources );
+  return fuse_host_prepare_settings_with_diagnostics( settings, resources,
+                                                      NULL, NULL );
+}
+
+fuse_init_result
+fuse_host_prepare_settings_with_diagnostics(
+  const settings_info *settings, const fuse_host_resources *resources,
+  fuse_host_diagnostic_fn notify, void *context )
+{
+  return prepare_host( NULL, settings, resources, notify, context );
 }
 
 void
@@ -1497,7 +1508,6 @@ static int fuse_end(void)
     libspectrum_error_function = legacy_ownership.previous_error_function;
     legacy_ownership.previous_error_function = NULL;
   }
-  fuse_engine_set_host_diagnostics( NULL );
   fuse_host_end_resources();
   legacy_ownership.phase = LEGACY_CLOSED;
 

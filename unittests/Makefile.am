@@ -495,6 +495,9 @@ check-null-host: unittests/nullhostlink unittests/nullhostsource unittests/nullh
 	  fi; \
 	  "$$root/nullhostcodec$(EXEEXT)" startup-roms --startup-settings startup.cfg > settings.out; \
 	  grep -qx 'host: prepared directly with configured machine and ROMs' settings.out; \
+	  "$$root/nullhostcodec$(EXEEXT)" startup-roms --startup-diagnostics startup.cfg > settings.out; \
+	  grep -F 'host: retained bulk diagnostic:' settings.out > /dev/null; \
+	  grep -F 'host: shutdown diagnostic:' settings.out | grep -F 'teardown.rzx' > /dev/null; \
 	  rm -r startup-roms startup.cfg settings.out; \
 	  for consumer in nullhostlink nullhostsource; do \
 	    "$$root/$$consumer$(EXEEXT)" "$$roms" --runtime-settings > settings.out; \
@@ -739,7 +742,7 @@ check-host-prepare: unittests/legacyenginelinktest unittests/legacyenginesourcet
 	  printf 'not a directory\n' > blocked; cp "$$rom" 48.rom; \
 	  before=$$(find . -type f -exec cksum {} \;); \
 	  for consumer in legacyenginelinktest legacyenginesourcetest; do \
-	    for mode in success custom missing bad-size error-bytes bad-provenance null-bytes \
+	    for mode in success bulk-success bulk-missing custom missing bad-size error-bytes bad-provenance null-bytes \
 	      joystick-0 joystick-1 joystick-2 joystick-3 joystick-4 joystick-5 joystick-6 joystick-7; do \
 	      "$$root/$$consumer$(EXEEXT)" --host-prepare-test "$$mode" "$$rom"; \
 	    done; \
